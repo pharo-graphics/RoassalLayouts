@@ -1,5 +1,39 @@
 "
-A layout that packs elements according to their bounding box. Check #gap and #preferredAngle
+I place shapes side by side without overlap, so that they take little space. The shapes keep their size: only their position changes.
+
+I place the shapes one at a time, from the largest to the smallest, each where it costs least. What a place costs depends on the goal:
+- by default, how far the angle of the drawing's bounding box is from `#preferredAngle:` (45 degrees, a square). Use it to get a drawing of a given shape, such as `(2 @ 1) angle` for a drawing twice as wide as it is high;
+- after `#fitExtent:`, how much a zoom-to-fit in a view of that extent shrinks the drawing. Use it to fill a view, such as the canvas the shapes are shown in. Unlike an angle taken from the view extent, it does not pile the small shapes along a shape wider or higher than the view, leaving the rest of the view empty.
+
+`#gap:` sets the space between two shapes as a ratio of the average shape size: 0.2, the default, is 20 percent.
+
+Packing a drawing of a given shape:
+```
+| random shapes canvas |
+random := Random seed: 42.
+shapes := RSGroup new.
+50 timesRepeat: [ shapes add: (RSBox new width: (random nextInteger: 40); height: (random nextInteger: 40)) ].
+canvas := RSCanvas new.
+canvas addAll: shapes.
+RSRectanglePackLayout new
+	preferredAngle: (2 @ 1) angle;
+	on: shapes.
+canvas @ RSCanvasController.
+canvas open
+```
+
+Packing a drawing that fills an 800 by 400 view: replace `preferredAngle: (2 @ 1) angle` by `fitExtent: 800 @ 400`.
+
+`RSHierarchyPackerInteraction` uses me to fill the canvas again each time it is resized.
+
+Instance variables:
+- bounds: the bottom right corner of the shapes placed so far.
+- fitExtent: the extent of the view to fill, or nil to aim at preferredAngle.
+- freeSpace: the rectangles still free to place a shape in.
+- gap: the space between two shapes, as a ratio of the average shape size.
+- padding: the margin kept around each shape, in pixels: half the gap.
+- preferredAngle: the angle, in radians, the bounding box of the drawing should have when fitExtent is nil.
+- shouldUseProgressBar: whether placing the shapes shows a progress bar.
 "
 Class {
 	#name : 'RSRectanglePackLayout',
@@ -10,12 +44,22 @@ Class {
 		'padding',
 		'bounds',
 		'preferredAngle',
-		'shouldUseProgressBar'
+		'shouldUseProgressBar',
+		'fitExtent'
 	],
 	#category : 'Roassal-Layouts-Core',
 	#package : 'Roassal-Layouts',
 	#tag : 'Core'
 }
+
+{ #category : 'space-calculation' }
+RSRectanglePackLayout >> angleCostOf: aCorner [
+	"Answer how far the angle of the drawing whose bottom right corner is aCorner is from preferredAngle, relative to preferredAngle."
+
+	| preferredAngleInDegrees |
+	preferredAngleInDegrees := preferredAngle radiansToDegrees.
+	^ (aCorner degrees - preferredAngleInDegrees) abs / preferredAngleInDegrees + 1
+]
 
 { #category : 'space-calculation' }
 RSRectanglePackLayout >> bestSpaceFor: anElement [
@@ -82,12 +126,36 @@ RSRectanglePackLayout >> doNotUseProgressBar [
 
 { #category : 'space-calculation' }
 RSRectanglePackLayout >> extentByInserting: aRectangle into: aSpace [
-	| futureCorner preferredAngleInDegrees |
-	futureCorner := aSpace origin + aRectangle extent.
+	"Answer the cost of putting aRectangle at the origin of aSpace. The lower the better."
 
-	preferredAngleInDegrees := preferredAngle radiansToDegrees.
+	| futureCorner |
+	futureCorner := aSpace origin + aRectangle extent max: bounds.
+	^ fitExtent ifNil: [ self angleCostOf: futureCorner ] ifNotNil: [ self fitCostOf: futureCorner ]
+]
 
-	^ (((futureCorner max: bounds) degrees - preferredAngleInDegrees) abs / preferredAngleInDegrees + 1)
+{ #category : 'space-calculation' }
+RSRectanglePackLayout >> fitCostOf: aCorner [
+	"Answer how much a zoom-to-fit in a view of fitExtent shrinks the drawing whose bottom right corner is aCorner: the ratio of its side that fills the view.
+	To break the ties, it adds a thousandth of the ratio of the other side: of two places that need the same zoom, the one that keeps the drawing smaller wins, so the shapes stay grouped instead of spreading over the free space."
+
+	| widthRatio heightRatio |
+	widthRatio := aCorner x / fitExtent x.
+	heightRatio := aCorner y / fitExtent y.
+	^ (widthRatio max: heightRatio) + ((widthRatio min: heightRatio) / 1000)
+]
+
+{ #category : 'accessing' }
+RSRectanglePackLayout >> fitExtent [
+	"Answer the extent of the view the shapes should fill, or nil to aim at preferredAngle instead. See #fitExtent:."
+
+	^ fitExtent
+]
+
+{ #category : 'public - configuration' }
+RSRectanglePackLayout >> fitExtent: aPoint [
+	"Pack the shapes to fill a view of extent aPoint, such as the extent of the canvas they are shown in: each shape goes where a zoom-to-fit in that view will shrink the drawing the least. When set, preferredAngle is ignored."
+
+	fitExtent := aPoint
 ]
 
 { #category : 'accessing' }
